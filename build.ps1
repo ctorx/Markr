@@ -43,6 +43,8 @@ $sources = @(
     'src\win_editor.cpp',
     'src\win_chrome.cpp',
     'src\win_outline.cpp',
+    'src\win_paint.cpp',
+    'src\win_print.cpp',
     'src\win_settings.cpp',
     'src\win_theme.cpp',
     'src\win_text.cpp',

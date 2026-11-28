@@ -66,6 +66,8 @@ const wchar_t* monospaceFamily() {
 
 } // namespace
 
+const wchar_t* monospaceFontFamily() { return monospaceFamily(); }
+
 FontCache::~FontCache() { destroy(); }
 
 void FontCache::destroy() {
@@ -274,6 +276,52 @@ void ImageStore::draw(HDC dc, const std::wstring& source, int x, int y, int widt
     AlphaBlend(dc, x, y, width, height, memory, 0, 0, entry->width, entry->height, blend);
     SelectObject(memory, previous);
     DeleteDC(memory);
+}
+
+void ImageStore::drawFlattened(HDC dc, const std::wstring& source, int x, int y, int width,
+                               int height, COLORREF background) {
+    Entry* entry = load(source);
+    if (!entry || !entry->ok || !entry->bitmap) return;
+
+    // Blend the image over the background in memory, then send plain pixels.
+    BITMAPINFO info = {};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = entry->width;
+    info.bmiHeader.biHeight = -entry->height; // top-down
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    void* bits = nullptr;
+    HBITMAP flat = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!flat || !bits) {
+        if (flat) DeleteObject(flat);
+        return;
+    }
+
+    HDC target = CreateCompatibleDC(nullptr);
+    HDC image = CreateCompatibleDC(nullptr);
+    HGDIOBJ previousTarget = SelectObject(target, flat);
+    HGDIOBJ previousImage = SelectObject(image, entry->bitmap);
+
+    RECT all = {0, 0, entry->width, entry->height};
+    SetDCBrushColor(target, background);
+    FillRect(target, &all, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    AlphaBlend(target, 0, 0, entry->width, entry->height, image, 0, 0, entry->width,
+               entry->height, blend);
+    GdiFlush();
+
+    SelectObject(image, previousImage);
+    SelectObject(target, previousTarget);
+    DeleteDC(image);
+    DeleteDC(target);
+
+    SetStretchBltMode(dc, HALFTONE);
+    SetBrushOrgEx(dc, 0, 0, nullptr);
+    StretchDIBits(dc, x, y, width, height, 0, 0, entry->width, entry->height, bits, &info,
+                  DIB_RGB_COLORS, SRCCOPY);
+    DeleteObject(flat);
 }
 
 } // namespace app

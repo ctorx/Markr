@@ -197,6 +197,20 @@ int linkAtPoint(const Layout& layout, int x, int y);
 void selectionRects(const Layout& layout, size_t from, size_t to, std::vector<Rect>& out);
 std::wstring extractText(const Layout& layout, size_t from, size_t to);
 
+// One printed page: the band [top, bottom) of the layout's document
+// coordinates that the page shows.
+struct PageSlice {
+    int top = 0;
+    int bottom = 0;
+};
+
+// Splits a layout into pages no taller than pageHeight. A page ends above any
+// line of text, image or checkbox that would otherwise be cut in half, and a
+// heading left at the foot of a page moves to the next one with its content.
+// Only something taller than a whole page is split mid-way. Always returns at
+// least one page.
+std::vector<PageSlice> paginate(const Layout& layout, int pageHeight);
+
 // UTF-8 <-> UTF-16 helpers shared by the parser boundary and the UI.
 std::wstring toWide(const std::string& utf8);
 std::string toUtf8(const std::wstring& wide);

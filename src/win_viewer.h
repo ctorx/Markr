@@ -9,6 +9,7 @@
 #include "win_chrome.h"
 #include "win_editor.h"
 #include "win_outline.h"
+#include "win_print.h"
 #include "win_settings.h"
 #include "win_text.h"
 #include "win_theme.h"
@@ -37,6 +38,10 @@ public:
     // Renders text that is not (yet) on disk — the editor's unsaved buffer.
     void showText(std::string utf8, const std::wstring& path);
     const std::wstring& filePath() const { return path_; }
+
+    // The parsed document and its image loader, for printing.
+    const md::Document& document() const { return document_; }
+    ImageStore& imageStore() { return images_; }
 
     void selectAll();
 
@@ -184,6 +189,14 @@ private:
     void checkForUpdates();
     void onUpdateChecked(UpdateCheck* result);
     void onUpdateDownloaded(std::wstring* path, std::wstring* error);
+    // File -> Print and File -> Export -> PDF. Both put out what the window
+    // shows: the markdown source in edit mode, the rendered document otherwise.
+    void printDocument();
+    void exportPdf();
+    // Sends the current document to `dc`, writing to outputPath when it is set.
+    bool printTo(HDC dc, const std::wstring& outputPath);
+    // The document's file name, or "Untitled".
+    std::wstring documentName() const;
     void setEditMode(bool on);
     // Enables or disables the markdown-only features (outline, rendered view)
     // to match the type of the file the view holds.
@@ -217,6 +230,7 @@ private:
     HWND searchField_ = nullptr;
     HWND searchButton_ = nullptr;
     HMENU fileMenu_ = nullptr;
+    HMENU exportMenu_ = nullptr;
     HMENU editMenu_ = nullptr;
     HMENU viewMenu_ = nullptr;
     HMENU aboutMenu_ = nullptr;
@@ -227,6 +241,7 @@ private:
 
     DocumentView view_;
     EditorPane editor_;
+    PrinterChoice printer_;
     OutlinePanel outline_;
     WindowChrome chrome_;
     Theme theme_;

@@ -1100,4 +1100,68 @@ std::wstring extractText(const Layout& layout, size_t from, size_t to) {
     return layout.text.substr(from, to - from);
 }
 
+std::vector<PageSlice> paginate(const Layout& layout, int pageHeight) {
+    std::vector<PageSlice> pages;
+    pageHeight = std::max(1, pageHeight);
+    const int total = std::max(1, layout.contentHeight);
+
+    auto isHeading = [](FontId font) { return font >= FontId::H1 && font <= FontId::H6; };
+    // Pieces that must not be cut across a page boundary.
+    std::vector<std::pair<int, int>> solid; // top, bottom
+    solid.reserve(layout.runs.size() + layout.decorations.size());
+    for (const Run& run : layout.runs) solid.emplace_back(run.y, run.y + run.height);
+    for (const Decoration& d : layout.decorations) {
+        if (d.type == DecorationType::Image || d.type == DecorationType::Checkbox ||
+            d.type == DecorationType::CheckboxChecked) {
+            solid.emplace_back(d.y, d.y + d.height);
+        }
+    }
+
+    int top = 0;
+    while (top < total) {
+        int limit = top + pageHeight;
+        if (limit >= total) {
+            pages.push_back({top, total});
+            break;
+        }
+
+        // Pull the break up above anything it would cut. Moving it can expose
+        // a taller neighbour on the same line, so repeat until nothing moves.
+        int cut = limit;
+        bool moved = true;
+        while (moved) {
+            moved = false;
+            for (const auto& piece : solid) {
+                if (piece.first > top && piece.first < cut && piece.second > cut) {
+                    cut = piece.first;
+                    moved = true;
+                }
+            }
+        }
+
+        // A heading with none of its section's text after it on this page
+        // starts the next page instead.
+        for (const OutlineEntry& entry : layout.outline) {
+            if (entry.y <= top || entry.y >= cut) continue;
+            bool followed = false;
+            for (const Run& run : layout.runs) {
+                if (run.y > entry.y && run.y + run.height <= cut && !isHeading(run.style.font)) {
+                    followed = true;
+                    break;
+                }
+            }
+            if (!followed) {
+                cut = entry.y;
+                break;
+            }
+        }
+
+        if (cut <= top) cut = limit; // taller than a page: no clean break exists
+        pages.push_back({top, cut});
+        top = cut;
+    }
+    if (pages.empty()) pages.push_back({0, total});
+    return pages;
+}
+
 } // namespace view

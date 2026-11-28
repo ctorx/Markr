@@ -57,6 +57,13 @@ the menu bar) switches to a plain-text editor and back.
   wrap-around
 - **Select and copy** — mouse selection of the *rendered* text; `Edit → Copy` is
   enabled only when something is selected
+- **Print and export to PDF** — `File → Print` (`Ctrl+P`) prints what the
+  window shows: the rendered document in the view, or the plain Markdown
+  source in edit mode. `File → Export → PDF` saves the same thing as a PDF
+  through Windows' built-in *Microsoft Print to PDF* printer. Pages always
+  print in the light theme, with ¾-inch margins and page numbers. Page breaks
+  never cut a line or image in half, and a heading never sits alone at the
+  foot of a page. The outline panel is never printed
 - **Copy as Markdown or formatted text** — right-click a selection for
   **Copy Markdown** (the markup behind what you selected) or **Copy Formatted**
   (rich text, so a paste into Word or Outlook keeps the headings, emphasis,

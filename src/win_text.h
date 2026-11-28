@@ -9,6 +9,9 @@
 
 namespace app {
 
+// The monospace family the document uses for code: Consolas when installed.
+const wchar_t* monospaceFontFamily();
+
 class FontCache : public view::IMeasurer {
 public:
     FontCache() = default;
@@ -53,6 +56,10 @@ public:
     bool imageSize(const std::wstring& source, int* width, int* height) override;
     // Draws a previously sized image; silently does nothing if unavailable.
     void draw(HDC dc, const std::wstring& source, int x, int y, int width, int height);
+    // Draws the image composited over a solid background, without alpha
+    // blending on the target. Printer drivers often cannot alpha-blend.
+    void drawFlattened(HDC dc, const std::wstring& source, int x, int y, int width, int height,
+                       COLORREF background);
 
 private:
     struct Entry {

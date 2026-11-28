@@ -478,3 +478,64 @@ TEST(Layout, UnicodeRoundTrip) {
     CHECK_EQ(view::toUtf8(view::toWide("caf\xC3\xA9")), std::string("caf\xC3\xA9"));
     CHECK_EQ(view::toWide("\xE2\x80\x94").size(), size_t(1));
 }
+
+// Every run lies wholly inside exactly one page, and the pages tile the layout.
+static void checkPagesTile(const view::Layout& l, const std::vector<view::PageSlice>& pages,
+                           int pageHeight) {
+    CHECK_TRUE(!pages.empty());
+    CHECK_EQ(pages.front().top, 0);
+    CHECK_EQ(pages.back().bottom, l.contentHeight);
+    for (size_t i = 0; i < pages.size(); ++i) {
+        CHECK_TRUE(pages[i].bottom > pages[i].top);
+        CHECK_TRUE(pages[i].bottom - pages[i].top <= pageHeight);
+        if (i > 0) CHECK_EQ(pages[i].top, pages[i - 1].bottom);
+    }
+    for (const view::Run& r : l.runs) {
+        int containing = 0;
+        for (const view::PageSlice& p : pages) {
+            if (r.y >= p.top && r.y + r.height <= p.bottom) ++containing;
+        }
+        CHECK_EQ(containing, 1);
+    }
+}
+
+TEST(Layout, ShortDocumentIsOnePage) {
+    view::Layout l = lay("hello", 400);
+    std::vector<view::PageSlice> pages = view::paginate(l, 1000);
+    CHECK_EQ(pages.size(), size_t(1));
+    CHECK_EQ(pages[0].top, 0);
+    CHECK_EQ(pages[0].bottom, l.contentHeight);
+}
+
+TEST(Layout, PagesNeverCutALineInHalf) {
+    std::string md;
+    for (int i = 0; i < 40; ++i) md += "paragraph number " + std::to_string(i) + "\n\n";
+    view::Layout l = lay(md, 400);
+    // 75 is not a multiple of the 30-unit line pitch, so naive cuts would split lines.
+    std::vector<view::PageSlice> pages = view::paginate(l, 75);
+    CHECK_TRUE(pages.size() > 1);
+    checkPagesTile(l, pages, 75);
+}
+
+TEST(Layout, HeadingAtFootOfPageMovesToNextPage) {
+    // Lines are 20 tall with 10 between blocks: "a" 20-40, "b" 50-70, then the
+    // heading starts at 80 and its text follows it.
+    view::Layout l = lay("a\n\nb\n\n### Head\n\nbody text\n", 400);
+    int headingY = l.outline.at(0).y;
+    // A page that ends just after the heading's line but before its body.
+    int pageHeight = 0;
+    for (const view::Run& r : l.runs) {
+        if (r.text == L"Head") pageHeight = r.y + r.height + 1;
+    }
+    std::vector<view::PageSlice> pages = view::paginate(l, pageHeight);
+    CHECK_TRUE(pages.size() > 1);
+    CHECK_EQ(pages[0].bottom, headingY);
+    checkPagesTile(l, pages, pageHeight);
+}
+
+TEST(Layout, ContentTallerThanAPageIsSplit) {
+    view::Layout l = lay("one line", 400);
+    std::vector<view::PageSlice> pages = view::paginate(l, 10);
+    CHECK_TRUE(pages.size() > 1);
+    CHECK_EQ(pages.back().bottom, l.contentHeight);
+}

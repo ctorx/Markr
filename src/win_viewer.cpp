@@ -1,5 +1,7 @@
 #include "win_viewer.h"
 
+#include "win_paint.h"
+#include "win_print.h"
 #include "win_update.h"
 
 #include <algorithm>
@@ -59,6 +61,8 @@ enum Command {
     ID_PAGE_READING,
     ID_PAGE_ADJUSTABLE,
     ID_ABOUT_UPDATES,
+    ID_FILE_PRINT,
+    ID_FILE_EXPORT_PDF,
 };
 
 // Commands on the document's own right-click menu. They stay local to the view:
@@ -141,11 +145,6 @@ void fillRect(HDC dc, const RECT& rect, COLORREF color) {
 void frameRect(HDC dc, const RECT& rect, COLORREF color) {
     SetDCBrushColor(dc, color);
     FrameRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-}
-
-void drawLine(HDC dc, int x1, int y, int x2, COLORREF color, int thickness) {
-    RECT r = {x1, y, x2, y + std::max(1, thickness)};
-    fillRect(dc, r, color);
 }
 
 std::string readFileUtf8(const std::wstring& path, bool* ok) {
@@ -1121,46 +1120,20 @@ void DocumentView::paintContent(HDC dc, const RECT& client) {
     const int top = scrollY_;
     const int bottom = scrollY_ + (client.bottom - client.top);
 
-    for (const view::Decoration& d : layout_.decorations) {
-        if (d.y + d.height < top || d.y > bottom) continue;
-        RECT r = {d.x, d.y - scrollY_, d.x + d.width, d.y + d.height - scrollY_};
-        switch (d.type) {
-            case view::DecorationType::Rule:
-            case view::DecorationType::QuoteBar:
-            case view::DecorationType::CodeBlockBg:
-            case view::DecorationType::TableHeaderBg:
-                fillRect(dc, r, theme_.role(d.color));
-                break;
-            case view::DecorationType::TableBorder:
-                frameRect(dc, r, theme_.role(d.color));
-                break;
-            case view::DecorationType::Checkbox:
-            case view::DecorationType::CheckboxChecked: {
-                frameRect(dc, r, theme_.role(view::ColorRole::Checkbox));
-                if (d.type == view::DecorationType::CheckboxChecked) {
-                    RECT inner = r;
-                    InflateRect(&inner, -std::max(2, d.width / 4), -std::max(2, d.height / 4));
-                    fillRect(dc, inner, theme_.role(view::ColorRole::Link));
-                }
-                break;
-            }
-            case view::DecorationType::Image:
-                if (d.imageIndex >= 0 && d.imageIndex < static_cast<int>(layout_.images.size())) {
-                    images_.draw(dc, layout_.images[d.imageIndex].source, r.left, r.top,
-                                 d.width, d.height);
-                }
-                break;
-        }
-    }
+    LayoutPaint paint;
+    paint.dc = dc;
+    paint.layout = &layout_;
+    paint.fonts = &fonts_;
+    paint.theme = &theme_;
+    paint.images = &images_;
+    paint.dpi = contentDpi();
+    paint.originY = -scrollY_;
+    paint.top = top;
+    paint.bottom = bottom;
 
     // Inline backgrounds (code spans, highlights) sit under the search and
     // selection highlights.
-    for (const view::Run& run : layout_.runs) {
-        if (run.style.background == view::ColorRole::None) continue;
-        if (run.y + run.height < top || run.y > bottom) continue;
-        RECT r = {run.x, run.y - scrollY_, run.x + run.width, run.y + run.height - scrollY_};
-        fillRect(dc, r, theme_.role(run.style.background));
-    }
+    paintLayoutBackground(paint);
 
     std::vector<view::Rect> rects;
     for (size_t i = 0; i < matches_.size(); ++i) {
@@ -1184,35 +1157,7 @@ void DocumentView::paintContent(HDC dc, const RECT& client) {
         fillRect(dc, r, theme_.selection);
     }
 
-    SetBkMode(dc, TRANSPARENT);
-    SetTextAlign(dc, TA_LEFT | TA_BASELINE);
-    HGDIOBJ previousFont = nullptr;
-    view::FontId currentFont = view::FontId::Count;
-
-    for (const view::Run& run : layout_.runs) {
-        if (run.y + run.height < top || run.y > bottom) continue;
-        if (run.text.empty()) continue;
-
-        if (currentFont != run.style.font) {
-            HGDIOBJ previous = SelectObject(dc, fonts_.handle(run.style.font));
-            if (!previousFont) previousFont = previous;
-            currentFont = run.style.font;
-        }
-        COLORREF color = theme_.role(run.style.color);
-        SetTextColor(dc, color);
-        int baseline = run.y + run.baseline - scrollY_;
-        TextOutW(dc, run.x, baseline, run.text.c_str(), static_cast<int>(run.text.size()));
-
-        if (run.style.underline) {
-            drawLine(dc, run.x, baseline + std::max(1, scale(2)), run.x + run.width, color,
-                     scale(1));
-        }
-        if (run.style.strike) {
-            int mid = baseline - fonts_.ascent(run.style.font) / 3;
-            drawLine(dc, run.x, mid, run.x + run.width, color, scale(1));
-        }
-    }
-    if (previousFont) SelectObject(dc, previousFont);
+    paintLayoutText(paint);
 }
 
 // ============================================================== AppWindow
@@ -1251,6 +1196,11 @@ bool AppWindow::create(HINSTANCE instance, int showCommand, const std::wstring& 
     AppendMenuW(fileMenu_, MF_STRING, ID_FILE_NEW, L"&New\tCtrl+N");
     AppendMenuW(fileMenu_, MF_STRING, ID_FILE_OPEN, L"&Open...\tCtrl+O");
     AppendMenuW(fileMenu_, MF_STRING | MF_GRAYED, ID_FILE_SAVE, L"&Save\tCtrl+S");
+    AppendMenuW(fileMenu_, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(fileMenu_, MF_STRING, ID_FILE_PRINT, L"&Print...\tCtrl+P");
+    exportMenu_ = CreatePopupMenu();
+    AppendMenuW(exportMenu_, MF_STRING, ID_FILE_EXPORT_PDF, L"&PDF...");
+    AppendMenuW(fileMenu_, MF_POPUP, reinterpret_cast<UINT_PTR>(exportMenu_), L"&Export");
     AppendMenuW(fileMenu_, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(fileMenu_, MF_STRING, ID_FILE_EXIT, L"E&xit");
 
@@ -1298,6 +1248,7 @@ bool AppWindow::create(HINSTANCE instance, int showCommand, const std::wstring& 
         {FVIRTKEY | FCONTROL, 'N', ID_FILE_NEW},
         {FVIRTKEY | FCONTROL, 'O', ID_FILE_OPEN},
         {FVIRTKEY | FCONTROL, 'S', ID_FILE_SAVE},
+        {FVIRTKEY | FCONTROL, 'P', ID_FILE_PRINT},
         {FVIRTKEY | FCONTROL, 'E', ID_EDIT_MODE},
         {FVIRTKEY | FCONTROL, 'C', ID_EDIT_COPY},
         {FVIRTKEY | FCONTROL, 'H', ID_FIND_REPLACE},
@@ -1837,6 +1788,12 @@ LRESULT AppWindow::handleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
                 case ID_FILE_SAVE:
                     saveEditor();
                     return 0;
+                case ID_FILE_PRINT:
+                    printDocument();
+                    return 0;
+                case ID_FILE_EXPORT_PDF:
+                    exportPdf();
+                    return 0;
                 case ID_FILE_EXIT:
                     PostMessageW(hwnd_, WM_CLOSE, 0, 0);
                     return 0;
@@ -2305,6 +2262,86 @@ void AppWindow::newDocument() {
     else editor_.focusEditor();
     searchFailed_ = false;
     updateTitle();
+}
+
+std::wstring AppWindow::documentName() const {
+    const std::wstring& path = editMode_ ? editor_.filePath() : view_.filePath();
+    if (path.empty()) return L"Untitled";
+    return PathFindFileNameW(path.c_str());
+}
+
+bool AppWindow::printTo(HDC dc, const std::wstring& outputPath) {
+    PrintJob job;
+    job.dc = dc;
+    job.title = documentName();
+    job.outputPath = outputPath;
+
+    HCURSOR previousCursor = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    // Edit mode prints the markup as typed, unsaved edits included. The view
+    // prints the rendered document; the outline panel is never part of it.
+    bool ok = editMode_ ? printPlainText(job, editor_.content())
+                        : printMarkdown(job, view_.document(), view_.imageStore());
+    SetCursor(previousCursor);
+    return ok;
+}
+
+void AppWindow::printDocument() {
+    HDC dc = printer_.choose(hwnd_);
+    if (!dc) return;
+    bool ok = printTo(dc, std::wstring());
+    DeleteDC(dc);
+    if (!ok) {
+        MessageBoxW(hwnd_, L"The document could not be printed.", kAppTitle,
+                    MB_ICONWARNING | MB_OK);
+    }
+}
+
+void AppWindow::exportPdf() {
+    // Suggest the document's own name and folder, with a .pdf extension.
+    std::wstring source = editMode_ ? editor_.filePath() : view_.filePath();
+    std::wstring name = documentName();
+    size_t dot = name.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot > 0) name.resize(dot);
+    name += L".pdf";
+
+    wchar_t path[MAX_PATH * 2] = {0};
+    wcsncpy_s(path, name.c_str(), _TRUNCATE);
+    std::wstring folder;
+    if (!source.empty()) {
+        folder = source;
+        PathRemoveFileSpecW(&folder[0]);
+        folder.resize(wcslen(folder.c_str()));
+    }
+
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"PDF files\0*.pdf\0All files\0*.*\0";
+    ofn.lpstrFile = path;
+    ofn.nMaxFile = ARRAYSIZE(path);
+    ofn.lpstrInitialDir = folder.empty() ? nullptr : folder.c_str();
+    ofn.lpstrDefExt = L"pdf";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+    ofn.lpstrTitle = L"Export as PDF";
+    if (!GetSaveFileNameW(&ofn)) return;
+
+    HDC dc = createPdfPrinterDc();
+    if (!dc) {
+        MessageBoxW(hwnd_,
+                    L"Exporting a PDF needs the \"Microsoft Print to PDF\" printer, which is not "
+                    L"installed.\n\nYou can turn it on under Windows Features "
+                    L"(optionalfeatures.exe).",
+                    kAppTitle, MB_ICONWARNING | MB_OK);
+        return;
+    }
+    bool ok = printTo(dc, path);
+    DeleteDC(dc);
+    if (!ok) {
+        MessageBoxW(hwnd_,
+                    L"The PDF could not be written. If the file is open in another program, "
+                    L"close it and try again.",
+                    kAppTitle, MB_ICONWARNING | MB_OK);
+    }
 }
 
 void AppWindow::saveEditor() {
